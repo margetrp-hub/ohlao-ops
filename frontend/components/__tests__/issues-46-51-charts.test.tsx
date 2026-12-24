@@ -53,33 +53,33 @@ describe("issue #51 RuntimeTrafficTrendChart 尺寸", () => {
     mockWidth = 560
   })
 
-  it("宽屏/窄屏下 viewBox 宽度跟随容器、高度恒定 212，悬停采样点不漂移", () => {
+  it("宽屏/窄屏下 viewBox 宽度跟随容器、高度恒定 148，悬停采样点不漂移", () => {
     vi.stubGlobal("ResizeObserver", MockResizeObserver)
     mockWidth = 2256
     const { container } = render(<RuntimeTrafficTrendChart windowLabel="5 分钟" timeline={timeline} />)
     const svg = container.querySelector("svg.ui-trend-svg")
     expect(svg).not.toBeNull()
     // 绘图区利用可用宽度：viewBox 宽 = 容器宽（1:1 坐标，字号/线宽不缩放）
-    expect(svg?.getAttribute("viewBox")).toBe("0 0 2256 212")
-    expect((svg as SVGSVGElement).style.height).toBe("212px")
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 2256 148")
+    expect((svg as SVGSVGElement).style.height).toBe("148px")
 
-    // 悬停到第 7 个采样点（pad.left=42, pad.right=42）应显示其时间标签
+    // 悬停到第 7 个采样点（PL=34, PR=40，柱步宽均分）应显示其时间标签
     const hoverAtIndex7 = (width: number) => {
-      const plotW = width - 84
-      const x = 42 + (7 / 14) * plotW
+      const step = (width - 74) / 15
+      const x = 34 + step * 7 + step / 2
       Object.defineProperty(svg, "getBoundingClientRect", {
         configurable: true,
-        value: () => ({ left: 0, top: 0, width, height: 212, right: width, bottom: 212, x: 0, y: 0, toJSON: () => ({}) }),
+        value: () => ({ left: 0, top: 0, width, height: 148, right: width, bottom: 148, x: 0, y: 0, toJSON: () => ({}) }),
       })
       fireEvent.pointerMove(svg as Element, { clientX: x, clientY: 100 })
     }
     hoverAtIndex7(2256)
     expect(within(container).getByText(timeline[7].label)).toBeInTheDocument()
 
-    // 切到窄屏（等效侧栏展开/缩窄窗口）：高度仍 212、viewBox 跟随、悬停仍命中第 7 点
+    // 切到窄屏：高度仍 148、viewBox 跟随、悬停仍命中第 7 点
     setContainerWidth(300)
-    expect(svg?.getAttribute("viewBox")).toBe("0 0 300 212")
-    expect((svg as SVGSVGElement).style.height).toBe("212px")
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 300 148")
+    expect((svg as SVGSVGElement).style.height).toBe("148px")
     hoverAtIndex7(300)
     expect(within(container).getByText(timeline[7].label)).toBeInTheDocument()
   })

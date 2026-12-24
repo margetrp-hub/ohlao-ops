@@ -1,16 +1,11 @@
 "use client"
 
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react"
-import {
-  computeTrendChartLayout,
-  formatCompactMetric,
-  type DumbbellItemInput,
-} from "@ai-design-system/effects"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { type DumbbellItemInput } from "@ai-design-system/effects"
 import {
   UiBulletBar,
   UiCraftCard,
   UiTactileDumbbell,
-  type TrendSeries,
 } from "@ai-design-system/react/core"
 import { Activity, AlertTriangle, BarChart3, Clock3, Layers3 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -25,210 +20,9 @@ function compactCount(value?: number | null) {
   return value.toLocaleString("en-US", { maximumFractionDigits: 0 })
 }
 
-const TREND_CHART_HEIGHT = 212
-const TREND_CHART_DEFAULT_WIDTH = 560
-const TREND_CHART_MIN_WIDTH = 240
-
-/**
- * 按容器实测宽度重排的双轴趋势图（issue #51）。
- *
- * 设计库 UiTrendChart 的 viewBox 宽度写死 560 且样式 width:100%/height:auto，
- * 宽屏下整图等比放大（2256px 宽 → 854px 高、刻度 42px），窄屏刻度缩到 5.6px。
- * 这里沿用 ops 自有 UiLiveSpreadChart 的做法：ResizeObserver 测容器宽，
- * viewBox 与容器 1:1、高度恒定，坐标字号/线宽不随宽度缩放；
- * 几何仍用设计库 effects 的 computeTrendChartLayout，类名沿用 ui-viz-*，
- * 视觉与 UiTrendChart 一致。悬停按 pad/plotW 映射，宽度变化后仍命中同一采样点。
- */
-function MeasuredTrendChart({
-  labels,
-  series,
-  ariaLabel,
-}: {
-  labels: string[]
-  series: TrendSeries[]
-  ariaLabel: string
-}) {
-  const uid = useId().replace(/:/g, "")
-  const stageRef = useRef<HTMLDivElement | null>(null)
-  const [width, setWidth] = useState(TREND_CHART_DEFAULT_WIDTH)
-  const [activeIdx, setActiveIdx] = useState<number | null>(null)
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || typeof ResizeObserver === "undefined") return
-    const sync = () => {
-      const w = Math.round(el.clientWidth)
-      if (w > 0) {
-        const next = Math.max(TREND_CHART_MIN_WIDTH, w)
-        setWidth((prev) => (prev === next ? prev : next))
-      }
-    }
-    sync()
-    const ro = new ResizeObserver(sync)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  const layout = useMemo(
-    () =>
-      computeTrendChartLayout(series, labels, {
-        width,
-        height: TREND_CHART_HEIGHT,
-        curve: "smooth",
-      }),
-    [series, labels, width],
-  )
-  const focusIdx = !layout.count
-    ? -1
-    : activeIdx !== null && activeIdx < layout.count
-      ? activeIdx
-      : layout.count - 1
-  const guidePt = activeIdx !== null ? layout.series[0]?.points[activeIdx] : undefined
-
-  return (
-    <figure
-      className="ui-trend"
-      tabIndex={0}
-      aria-label={ariaLabel}
-      onKeyDown={(event) => {
-        if (!layout.count) return
-        if (event.key === "ArrowLeft") {
-          event.preventDefault()
-          setActiveIdx((cur) => Math.max(0, (cur ?? layout.count - 1) - 1))
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault()
-          setActiveIdx((cur) => Math.min(layout.count - 1, (cur ?? 0) + 1))
-        }
-      }}
-      onPointerLeave={() => setActiveIdx(null)}
-    >
-      <header className="ui-viz-head">
-        <div className="ui-viz-legend">
-          {layout.series.map((s) => (
-            <span key={s.id} className="ui-viz-legend-item">
-              <span
-                className="ui-viz-legend-line"
-                data-dashed={s.dashed ? "true" : undefined}
-                style={{ color: s.color }}
-                aria-hidden="true"
-              />
-              <span>{s.label}</span>
-              <strong>
-                {`${formatCompactMetric(focusIdx >= 0 ? (s.points[focusIdx]?.value ?? s.latest) : s.latest)}${s.unit}`}
-              </strong>
-            </span>
-          ))}
-        </div>
-        {focusIdx >= 0 && labels[focusIdx] ? <span className="ui-viz-muted">{labels[focusIdx]}</span> : null}
-      </header>
-      <div ref={stageRef} className="min-w-0">
-        <svg
-          className="ui-trend-svg"
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          style={{ height: TREND_CHART_HEIGHT }}
-          role="img"
-          aria-label={ariaLabel}
-          onPointerMove={(event) => {
-            if (layout.count <= 1) return
-            const rect = event.currentTarget.getBoundingClientRect()
-            if (!rect.width) return
-            const relX = ((event.clientX - rect.left) / rect.width) * layout.width
-            const ratio = (relX - layout.pad.left) / layout.plotW
-            setActiveIdx(Math.max(0, Math.min(layout.count - 1, Math.round(ratio * (layout.count - 1)))))
-          }}
-        >
-          <defs>
-            {layout.series
-              .filter((x) => x.area)
-              .map((s) => (
-                <linearGradient key={`g-${s.id}`} id={`${uid}-${s.id}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={s.color} stopOpacity="0.11" />
-                  <stop offset="100%" stopColor={s.color} stopOpacity="0" />
-                </linearGradient>
-              ))}
-          </defs>
-          <g>
-            {layout.gridLines.map((g) => (
-              <g key={g.value}>
-                <line
-                  className="ui-viz-grid"
-                  x1={layout.pad.left}
-                  x2={layout.width - layout.pad.right}
-                  y1={g.y}
-                  y2={g.y}
-                />
-                <text className="ui-viz-axis" x={layout.pad.left - 6} y={g.y + 3.5} textAnchor="end">
-                  {g.label}
-                </text>
-              </g>
-            ))}
-            {layout.rightTicks.map((rt) => (
-              <text
-                key={`r-${rt.value}`}
-                className="ui-viz-axis"
-                x={layout.width - layout.pad.right + 6}
-                y={rt.y + 3.5}
-                textAnchor="start"
-              >
-                {rt.label}
-              </text>
-            ))}
-          </g>
-          {layout.series
-            .filter((x) => x.areaPath)
-            .map((s) => (
-              <path key={`a-${s.id}`} d={s.areaPath} fill={`url(#${uid}-${s.id})`} />
-            ))}
-          {layout.series.map((s) => (
-            <path
-              key={`l-${s.id}`}
-              d={s.linePath}
-              fill="none"
-              stroke={s.color}
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeDasharray={s.dashed ? "4 3" : undefined}
-            />
-          ))}
-          {guidePt && activeIdx !== null ? (
-            <g>
-              <line
-                className="ui-trend-guide"
-                x1={guidePt.x}
-                x2={guidePt.x}
-                y1={layout.pad.top}
-                y2={layout.height - layout.pad.bottom}
-              />
-              {layout.series
-                .filter((x) => x.points[activeIdx])
-                .map((s) => (
-                  <circle
-                    key={`d-${s.id}`}
-                    cx={s.points[activeIdx].x}
-                    cy={s.points[activeIdx].y}
-                    r={3.2}
-                    fill="var(--ui-surface)"
-                    stroke={s.color}
-                    strokeWidth={1.75}
-                  />
-                ))}
-            </g>
-          ) : null}
-          {layout.xTicks.map((xt) => (
-            <text key={xt.index} className="ui-viz-axis" x={xt.x} y={layout.height - 6} textAnchor="middle">
-              {xt.label}
-            </text>
-          ))}
-        </svg>
-      </div>
-    </figure>
-  )
-}
-
 /**
  * 实时请求、错误脉冲与首字延迟趋势：
- * 双轴平滑曲线（MeasuredTrendChart 测宽重排，见 issue #51）+ UiCraftCard(porcelain/fluid) 瓷釉卡片。
+ * 柱线组合（请求柱/错误柱/TTFT 虚线），容器实测宽 1:1 重排、高度恒定（issue #51 防等比放大）。
  */
 export const RuntimeTrafficTrendChart = memo(function RuntimeTrafficTrendChart({
   timeline,
@@ -237,65 +31,76 @@ export const RuntimeTrafficTrendChart = memo(function RuntimeTrafficTrendChart({
   timeline: OHLaoRuntimeTimelinePoint[]
   windowLabel: string
 }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const [stageWidth, setStageWidth] = useState(720)
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const sync = () => {
+      const w = Math.round(el.clientWidth)
+      if (w > 0) setStageWidth((prev) => (prev === Math.max(240, w) ? prev : Math.max(240, w)))
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const hasAny = timeline.some((pt) => pt.requests > 0 || pt.errors > 0 || pt.raw_errors > 0)
-  const labels = useMemo(() => timeline.map((pt) => pt.label), [timeline])
-  const trendSeries = useMemo<TrendSeries[]>(
-    () => [
-      {
-        id: "requests",
-        label: "成功请求",
-        data: timeline.map((pt) => Math.max(0, pt.requests ?? 0)),
-        tone: "accent",
-        color: "var(--brand)",
-        area: true,
-        yAxis: "left",
-      },
-      {
-        id: "errors",
-        label: "有效错误",
-        data: timeline.map((pt) => Math.max(0, pt.errors ?? 0)),
-        tone: "danger",
-        color: "var(--danger)",
-        yAxis: "left",
-      },
-      {
-        id: "ttft",
-        label: "P90 TTFT",
-        data: timeline.map((pt) =>
-          pt.ttft_p90_ms != null && Number.isFinite(pt.ttft_p90_ms) ? Math.round(pt.ttft_p90_ms) : 0,
-        ),
-        tone: "warning",
-        color: "var(--warning)",
-        dashed: true,
-        yAxis: "right",
-        unit: "ms",
-      },
-    ],
-    [timeline],
-  )
+  const maxReq = Math.max(1, ...timeline.map((pt) => pt.requests ?? 0))
+  const maxTtft = Math.max(1, ...timeline.map((pt) => pt.ttft_p90_ms ?? 0))
+  const last = timeline[timeline.length - 1]
+  const W = stageWidth, H = 148, PL = 34, PR = 40, PT = 10, PB = 20
+  const iw = W - PL - PR, ih = H - PT - PB
+  const step = timeline.length ? iw / timeline.length : iw
+  const barW = Math.max(3, Math.min(18, step * 0.55))
+  const x = (i: number) => PL + step * i + step / 2
+  const yReq = (v: number) => PT + ih - (v / maxReq) * ih
+  const yTtft = (v: number) => PT + ih - (v / maxTtft) * ih
+  const ttftPts = timeline.map((pt, i) => `${x(i)},${yTtft(pt.ttft_p90_ms ?? 0)}`).join(" ")
+  const active = hover != null ? timeline[hover] : last
+  const ticks = [0, 0.5, 1]
+  const labelIdx = timeline.length > 1 ? [0, Math.floor((timeline.length - 1) / 2), timeline.length - 1] : [0]
 
   return (
     <UiCraftCard surface="porcelain" feel="fluid" className="text-card-foreground" innerClassName="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 px-4 py-2.5">
         <div className="flex items-center gap-2 text-[13px] font-medium tracking-[-0.01em] text-foreground">
           <Activity className="size-4 text-muted-foreground" />
-          <span>近 {windowLabel} 请求、错误与首字延迟趋势</span>
+          <span>近 {windowLabel} 请求、错误与首字延迟</span>
         </div>
-        <span className="font-mono ops-text-2xs text-muted-foreground tabular-nums">
-          {timeline.length} 个采样桶 · 划过曲线实时追焦
-        </span>
+        <div className="flex items-center gap-3 text-xs tabular-nums">
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-[var(--brand)]" />成功请求 <b className="font-mono">{compactCount(active?.requests)}</b></span>
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-[var(--danger)]" />有效错误 <b className="font-mono">{compactCount(active?.errors)}</b></span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-0 w-4 border-t-2 border-dashed border-[var(--warning)]" />P90 TTFT <b className="font-mono">{active?.ttft_p90_ms != null ? `${Math.round(active.ttft_p90_ms)}ms` : "-"}</b></span>
+          <span className="font-mono text-muted-foreground">{active?.label ?? ""}</span>
+        </div>
       </div>
-      <div className="px-4 py-3.5">
+      <div ref={stageRef} className="min-w-0 px-3 py-2">
         {!hasAny ? (
-          <div className="flex h-44 items-center justify-center ops-radius border border-dashed border-border text-xs text-muted-foreground">
+          <div className="flex h-28 items-center justify-center ops-radius border border-dashed border-border text-xs text-muted-foreground">
             当前 {windowLabel} 窗口暂无时序样本
           </div>
         ) : (
-          <MeasuredTrendChart
-            labels={labels}
-            series={trendSeries}
-            ariaLabel={`近 ${windowLabel} 请求、错误与首字延迟趋势`}
-          />
+          <svg viewBox={`0 0 ${W} ${H}`} className="ui-trend-svg block w-full" style={{ height: H }} onPointerMove={(event) => { if (!timeline.length) return; const rect = event.currentTarget.getBoundingClientRect(); if (!rect.width) return; const relX = ((event.clientX - rect.left) / rect.width) * W; setHover(Math.max(0, Math.min(timeline.length - 1, Math.floor((relX - PL) / step)))) }} role="img" aria-label={`近 ${windowLabel} 请求柱、错误柱与 P90 首字延迟线`} onPointerLeave={() => setHover(null)}>
+            {ticks.map((t) => (
+              <g key={t}>
+                <line x1={PL} x2={W - PR} y1={PT + ih * (1 - t)} y2={PT + ih * (1 - t)} stroke="var(--border)" strokeDasharray="3 4" opacity={0.7} />
+                <text x={PL - 5} y={PT + ih * (1 - t) + 4} textAnchor="end" fontSize="11" fill="var(--muted-foreground)">{compactCount(Math.round(maxReq * t))}</text>
+                <text x={W - PR + 5} y={PT + ih * (1 - t) + 4} fontSize="11" fill="var(--muted-foreground)">{compactCount(Math.round(maxTtft * t))}</text>
+              </g>
+            ))}
+            {timeline.map((pt, i) => (
+              <g key={i} onPointerEnter={() => setHover(i)}>
+                <rect x={PL + step * i} y={PT} width={step} height={ih} fill="transparent" />
+                <rect x={x(i) - barW / 2} y={yReq(pt.requests ?? 0)} width={barW} height={Math.max(1, PT + ih - yReq(pt.requests ?? 0))} rx={2} fill="var(--brand)" opacity={hover == null || hover === i ? 0.82 : 0.35} />
+                {(pt.errors ?? 0) > 0 ? <rect x={x(i) - barW / 2} y={yReq(pt.errors ?? 0)} width={barW} height={Math.max(2, PT + ih - yReq(pt.errors ?? 0))} rx={2} fill="var(--danger)" /> : null}
+              </g>
+            ))}
+            <polyline points={ttftPts} fill="none" stroke="var(--warning)" strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" />
+            {hover != null ? <circle cx={x(hover)} cy={yTtft(timeline[hover]?.ttft_p90_ms ?? 0)} r={3.5} fill="var(--warning)" stroke="var(--card)" strokeWidth={1.5} /> : null}
+            {labelIdx.map((i) => timeline[i] ? <text key={i} x={x(i)} y={H - 4} textAnchor="middle" fontSize="11" fill="var(--muted-foreground)">{timeline[i].label}</text> : null)}
+          </svg>
         )}
       </div>
     </UiCraftCard>
